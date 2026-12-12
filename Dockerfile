@@ -9,7 +9,7 @@ ARG TARGETARCH
 ARG MC_VERSION=RELEASE.2025-08-13T08-35-41Z
 
 RUN apk add --no-cache git
-RUN git clone --depth 1 --branch "${MC_VERSION}" https://gh.ali360.cloudns.ch/minio/mc.git /src
+RUN git clone --depth 1 --branch "${MC_VERSION}" https://github.com/minio/mc.git /src
 WORKDIR /src
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
