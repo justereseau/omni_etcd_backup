@@ -61,13 +61,17 @@ if [ $S3_ENABLED -eq 1 ]; then
   # Set the S3 mc backend
   export MC_HOST_S3=https://$S3_ACCESS_KEY:$S3_SECRET_KEY@$S3_ENDPOINT
 
+  # S3_BUCKET_NAME may carry a prefix and a trailing slash (bucket/prefix/): normalise it
+  # once, so the listing and the download use the same path (no "prefix//file").
+  S3_PATH="${S3_BUCKET_NAME%/}"
+
   # Read the latest backup
-  BACKUP_FILE_TO_RESTORE=$(mc ls S3/$S3_BUCKET_NAME | sort -k1,2 | tail -n 1 | awk '{print $NF}')
+  BACKUP_FILE_TO_RESTORE=$(mc ls "S3/$S3_PATH/" | sort -k1,2 | tail -n 1 | awk '{print $NF}')
 
   # Get the file if it exists
   if [ -n "$BACKUP_FILE_TO_RESTORE" ]; then
     echo "Downloading the latest backup from B2:"
-    mc cp S3/$S3_BUCKET_NAME/$BACKUP_FILE_TO_RESTORE $ETCD_BACKUP_DIR/$BACKUP_FILE_TO_RESTORE    
+    mc cp "S3/$S3_PATH/$BACKUP_FILE_TO_RESTORE" "$ETCD_BACKUP_DIR/$BACKUP_FILE_TO_RESTORE"
   else
     echo "No backup found in B2. Exiting."
     exit 1
@@ -93,7 +97,7 @@ gpg --batch --import $GPG_PRIVATE_KEY
 GPG_KEY_ID=$(gpg --list-keys --with-colons | grep '^pub' | cut -d':' -f5)
 
 echo Decrypting the backup file using the key $GPG_KEY_ID
-gpg --batch --yes --pinentry-mode loopback --passphrase=$GPG_PASSPHRASE --output /tmp/omni-etcd-snapshot.db.xz --decrypt $ETCD_BACKUP_DIR/$BACKUP_FILE_TO_RESTORE
+gpg --batch --yes --pinentry-mode loopback --passphrase="$GPG_PASSPHRASE" --output /tmp/omni-etcd-snapshot.db.xz --decrypt "$ETCD_BACKUP_DIR/$BACKUP_FILE_TO_RESTORE"
 
 # --------------------- #
 # Unzip the backup file #
