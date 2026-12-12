@@ -1,57 +1,20 @@
-FROM golang:1.27-alpine AS etcd-builder
+# etcdctl/etcdutl: official multi-arch release image, no compilation.
+FROM gcr.io/etcd-development/etcd:v3.7.4 AS etcd
 
-ARG ETCD_VERSION=latest
+# mc: MinIO no longer publishes images, so build it, cross-compiled on the
+# runner's native platform (no QEMU emulation for arm64).
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS mc-builder
+ARG TARGETOS
+ARG TARGETARCH
+ARG MC_VERSION=RELEASE.2025-08-13T08-35-41Z
 
-RUN apk add --no-cache bash curl jq git
-
-RUN mkdir /build
-WORKDIR /build
-
-# Get the source code
-RUN RELEASE_NAME=$(curl -s https://api.github.com/repos/etcd-io/etcd/releases/${ETCD_VERSION} | jq -r '.tag_name') && \
-  curl -sL https://github.com/etcd-io/etcd/archive/refs/tags/$RELEASE_NAME.tar.gz -o /tmp/source.tar.gz && \
-  tar -xzf /tmp/source.tar.gz --strip-components=1
-
-# Build the binaries
-RUN case $(uname -m) in \
-  x86_64) export GOOS=linux GOARCH=amd64 ;; \
-  aarch64) export GOOS=linux GOARCH=arm64 ;; \
-  armv7l) export GOOS=linux GOARCH=arm GOARM=7 ;; \
-  *) echo "Unsupported architecture: $(uname -m)" ; exit 1 ;; \
-  esac && \
-  echo "Building for $GOOS/$GOARCH" > /tmp/build-out.txt && \
-  ./scripts/build.sh
-
-# =============================================
-
-FROM golang:1.27-alpine AS mc-builder
-
-ARG MC_VERSION=latest
-
-RUN apk add --no-cache bash curl jq
-
-RUN mkdir /build
-WORKDIR /build
-
-ENV GOPATH=/go
-ENV CGO_ENABLED=0
-
-RUN apk add -U --no-cache ca-certificates
-RUN apk add -U curl
-RUN curl -s -q https://raw.githubusercontent.com/minio/mc/master/LICENSE -o /go/LICENSE
-RUN curl -s -q https://raw.githubusercontent.com/minio/mc/master/CREDITS -o /go/CREDITS
-
-# Build the binaries
-RUN case $(uname -m) in \
-  x86_64) export GOOS=linux GOARCH=amd64 ;; \
-  aarch64) export GOOS=linux GOARCH=arm64 ;; \
-  armv7l) export GOOS=linux GOARCH=arm GOARM=7 ;; \
-  *) echo "Unsupported architecture: $(uname -m)" ; exit 1 ;; \
-  esac && \
-  echo "Building for $GOOS/$GOARCH" > /tmp/build-out.txt && \
-  go install -v -ldflags "$(go run buildscripts/gen-ldflags.go)" "github.com/minio/mc@latest"
-
-# =============================================
+RUN apk add --no-cache git
+RUN git clone --depth 1 --branch "${MC_VERSION}" https://github.com/minio/mc.git /src
+WORKDIR /src
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags "$(go run buildscripts/gen-ldflags.go)" -o /out/mc .
 
 FROM alpine:3.24.4
 
@@ -60,26 +23,14 @@ LABEL org.opencontainers.image.source=https://github.com/justereseau/omni_etcd_b
 LABEL org.opencontainers.image.description="This is a simple image that contain the requirement to backup an etcd omni instance to B2."
 LABEL org.opencontainers.image.licenses=WTFPL
 
-# # Install required packages
 RUN apk add --no-cache bash gnupg xz
 
-# Copy required binaries from etcd image
-COPY --from=etcd-builder /build/bin/etcdctl /usr/local/bin/etcdctl
-COPY --from=etcd-builder /build/bin/etcdutl /usr/local/bin/etcdutl
+COPY --from=etcd /usr/local/bin/etcdctl /usr/local/bin/etcdutl /usr/local/bin/
+COPY --from=mc-builder /out/mc /usr/local/bin/mc
 
-# Copy required binaries from mc image
-COPY --from=mc-builder /go/bin/mc /usr/local/bin/mc
+# Fail the build if a binary does not run on the target platform.
+RUN etcdctl version && etcdutl version && mc --version
 
-# Ensure the binaries version
-RUN echo "   etcd version: $(etcd --version)" >> /tmp/build-out.txt && \
-  echo "etcdctl version: $(etcdctl version)" >> /tmp/build-out.txt && \
-  echo "etcdutl version: $(etcdutl version)" >> /tmp/build-out.txt && \
-  echo "     mc version: $(mc --version)" >> /tmp/build-out.txt && \
-  cat /tmp/build-out.txt
-
-# Push the scripts to the image
-RUN mkdir /scripts
-COPY --chmod=0755 backup.sh /scripts/backup.sh
-COPY --chmod=0755 restore.sh /scripts/restore.sh
+COPY --chmod=0755 backup.sh restore.sh /scripts/
 
 ENTRYPOINT [ "/scripts/backup.sh" ]
