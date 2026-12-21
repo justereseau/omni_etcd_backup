@@ -1,5 +1,5 @@
 # etcdctl/etcdutl: official multi-arch release image, no compilation.
-FROM gcr.io/etcd-development/etcd:v3.7.4 AS etcd
+FROM gcr.io/etcd-development/etcd:v3.7.5 AS etcd
 
 # mc: MinIO no longer publishes images, so build it, cross-compiled on the
 # runner's native platform (no QEMU emulation for arm64).
